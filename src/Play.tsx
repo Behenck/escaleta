@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { click, listen, micOn, startMic, tone } from './audio.ts'
+import { click, listen, micError, micOn, startMic, tone } from './audio.ts'
 import { LEAD, newGame, step as advance, summarize } from './engine.ts'
 import type { Opts } from './engine.ts'
 import { loadExtra } from './import.ts'
@@ -23,7 +23,8 @@ export function Seg<T extends string | number>({ value, options, onChange }: { v
   )
 }
 
-export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: Step; cfg: Config; onExit: () => void; onScore: (pct: number) => void }) {
+/** onScore: called at the end of every scored session; `counted` when it may count on the trail. */
+export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: Step; cfg: Config; onExit: () => void; onScore: (pct: number, counted: boolean) => void }) {
   const strict = step?.kind === 'speed' // speed drills only count in tempo mode at full speed
   const notes = useMemo(() => fit(song.notes, cfg), [song, cfg])
   const bar = song.bar
@@ -52,7 +53,7 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
   const demo = mode === 'demo', whole = a === 0 && b === total
   // the game is mutated by the frame loop; a new one starts whenever what is being played changes
   const g = useMemo(() => newGame(notes, a), [notes, a, b, mode, round])
-  const opts: Opts = { mode: mode === 'wait' ? 'wait' : 'tempo', restart: restart && !demo, loop: !whole, a, b, bps: song.bpm * speed / 60, latency: demo ? 0 : cfg.latency }
+  const opts: Opts = { mode: mode === 'wait' ? 'wait' : 'tempo', restart: restart && !demo, loop: !whole, hold: !song.free && !demo, a, b, bps: song.bpm * speed / 60, latency: demo ? 0 : cfg.latency }
 
   function finish() {
     setPlaying(false)
@@ -60,12 +61,12 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
     const s = summarize(notes, g.stats, bar)
     if (!s.ok && !s.err) return
     const full = g.done && whole, counted = full && (!strict || (mode === 'tempo' && speed === 1))
-    if (counted) onScore(s.pct)
+    onScore(s.pct, counted)
     setSum({ ...s, restarts: g.restarts, full, counted })
   }
   async function toggle() {
     if (!playing && !demo && !micOn()) {
-      try { await startMic(); setMic(true) } catch { return setError('Não consegui acessar o microfone. Libere a permissão no navegador e tente de novo.') }
+      try { await startMic(); setMic(true) } catch { return setError(micError()) }
     }
     setError('')
     setPlaying(p => !p)
@@ -107,11 +108,12 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
       prev = now
       const { g, opts, playing, demo, metro, backing, speed, sum, finish, toggle } = live.current
       const n = notes[g.idx], before = g.beat, sound = demo || backing
-      let h = demo ? null : listen(cfg).midi
+      const heardNow = demo ? null : listen(cfg)
+      let h = heardNow?.midi ?? null, attack = heardNow?.attack ?? false
       if (deaf) { if (h === null) deaf = false; else h = null } // the note that started the song is not a wrong note
       if (playing) {
-        if (demo && n && g.beat >= n.start) h = n.midi // the demo plays itself
-        const ev = advance(g, notes, opts, dt, h)
+        if (demo && n && g.beat >= n.start) { h = n.midi; attack = true } // the demo plays itself
+        const ev = advance(g, notes, opts, dt, h, attack)
         if (sound && !track.current) { // no recording: sound each note as it arrives
           for (let i = Math.max(0, g.idx - 1); notes[i] && notes[i].start <= g.beat; i++) {
             if (notes[i].start > before) tone(notes[i].midi, notes[i].dur / opts.bps * 0.95, cfg.a4)
@@ -185,7 +187,7 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
 
       <div className="stage">
         <canvas ref={canvas} />
-        {notation === 'staff' && <Staff notes={notes} idx={g.idx} marks={g.marks} bar={bar} />}
+        {notation === 'staff' && <Staff notes={notes} idx={g.idx} marks={g.marks} bar={bar} songKey={song.key} />}
         <div className="hud">
           {target && notation !== 'staff' && <div className="now"><small>toque</small>{label(target.midi, song.key, notation)}</div>}
           {target?.finger && hand && (
@@ -249,6 +251,7 @@ function Result({ sum, song, step, mode, speed, onAgain, onTrain, onExit }: { su
   const tips: string[] = []
   if (sum.pct < 60) tips.push(mode === 'tempo' ? 'Volte para o modo Esperar ou baixe a velocidade para 60–70% até as notas saírem sem pensar.' : 'Vá sem pressa: olhe a tecla acesa antes de soprar.')
   if (sum.bars.length) tips.push(`Os erros se concentram ${sum.bars.length > 1 ? 'nos compassos' : 'no compasso'} ${sum.bars.map(x => x + 1).sort((x, y) => x - y).join(', ')}. Treine esse trecho em loop.`)
+  if (sum.short) tips.push(`${sum.short > 1 ? `${sum.short} notas longas foram soltas` : 'Uma nota longa foi solta'} antes da hora (em amarelo). Segure o sopro até a nota acabar de passar pela linha.`)
   if (sum.pitches.length) tips.push(`${sum.pitches.length > 1 ? 'Notas que mais deram trabalho' : 'Nota que mais deu trabalho'}: ${sum.pitches.map(m => solfege(m) + octave(m)).join(', ')}.`)
   if (sum.timed && Math.abs(sum.off) > 60) tips.push(sum.off > 0 ? `Você está entrando cerca de ${sum.off} ms atrasado. Prepare o dedo na próxima tecla antes da hora.` : `Você está entrando cerca de ${-sum.off} ms adiantado. Espere a nota chegar na linha.`)
   if (sum.pct >= 90) tips.push(speed < 1 ? `Muito bom! Suba a velocidade para ${Math.round(Math.min(1, speed + 0.1) * 100)}%.` : mode === 'wait' ? 'Notas na mão. Agora tente no modo No tempo.' : 'Saiu limpo no tempo certo. Pode seguir em frente.')

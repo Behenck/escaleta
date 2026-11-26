@@ -1,28 +1,33 @@
 import { useEffect, useRef } from 'react'
-import { Accidental, Dot, Formatter, Renderer, Stave, StaveNote } from 'vexflow'
+import { Accidental, Beam, Dot, Formatter, Renderer, Stave, StaveNote, StaveTie, Voice } from 'vexflow'
 import type { Note } from './music.ts'
 
 const DUR: [number, string][] = [[4, 'w'], [3, 'hd'], [2, 'h'], [1.5, 'qd'], [1, 'q'], [0.75, '8d'], [0.5, '8'], [0.25, '16']]
 const PC = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b']
+// ponytail: notes are always spelled with sharps, so only sharp keys get a signature; flat keys show C and per-note accidentals.
+const SHARP_KEYS: Record<number, string> = { 0: 'C', 7: 'G', 2: 'D', 9: 'A', 4: 'E', 11: 'B', 6: 'F#', 1: 'C#' }
 const BARS = 4, EPS = 1e-6
 
-/** Sheet music for the line (4 bars) that contains the current note. */
-export function Staff({ notes, idx, marks, bar }: { notes: Note[]; idx: number; marks: Int8Array; bar: number }) {
+/** Sheet music for the line (4 bars) that contains the current note. Notes crossing a barline are tied. */
+export function Staff({ notes, idx, marks, bar, songKey }: { notes: Note[]; idx: number; marks: Int8Array; bar: number; songKey: number }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = ref.current!
     el.replaceChildren()
     const cur = notes[Math.min(idx, notes.length - 1)]
     const first = Math.floor(cur.start / bar / BARS) * BARS
-    const width = el.clientWidth, bw = (width - 80) / BARS
+    const sig = SHARP_KEYS[songKey] ?? 'C'
+    const width = el.clientWidth, head = 70 + (sig === 'C' ? 0 : 12 * Math.abs([0, 7, 2, 9, 4, 11, 6, 1].indexOf(songKey)))
+    const bw = (width - 10 - head) / BARS
     const renderer = new Renderer(el, Renderer.Backends.SVG)
     renderer.resize(width, 132)
     const ctx = renderer.getContext()
+    const pieces: { sn: StaveNote; i: number }[] = [] // every drawn piece of a note, in order, to tie them
     let x = 4
     for (let b = 0; b < BARS; b++) {
-      const stave = new Stave(x, 14, bw + (b ? 0 : 70))
-      x += bw + (b ? 0 : 70)
-      if (!b) stave.addClef('treble').addTimeSignature(`${bar}/4`)
+      const stave = new Stave(x, 14, bw + (b ? 0 : head))
+      x += bw + (b ? 0 : head)
+      if (!b) stave.addClef('treble').addKeySignature(sig).addTimeSignature(`${bar}/4`)
       stave.setContext(ctx).draw()
 
       const from = (first + b) * bar, to = from + bar, out: StaveNote[] = []
@@ -32,24 +37,37 @@ export function Staff({ notes, idx, marks, bar }: { notes: Note[]; idx: number; 
         out.push(n)
         return n
       }
-      const rest = (d: number) => { for (const [v, s] of DUR) while (d >= v - EPS) { add(['b/4'], s + 'r'); d -= v } }
+      /** Fill `d` beats with the fewest values; `each` gets every value written. */
+      const fill = (d: number, each: (s: string) => void) => { for (const [v, s] of DUR) while (d >= v - EPS) { each(s); d -= v } }
       let t = from
       notes.forEach((n, i) => {
-        if (n.start < from - EPS || n.start >= to - EPS) return
-        rest(n.start - t)
-        // ponytail: a note crossing the barline is cut (no ties) and odd lengths snap down to the nearest value;
-        // quantise properly when imported songs (phase 3) need it
-        const [v, s] = DUR.find(([v]) => v <= Math.min(n.dur, to - n.start) + EPS) ?? DUR[DUR.length - 1]
-        const pc = PC[n.midi % 12]
-        const sn = add([`${pc}/${Math.floor(n.midi / 12) - 1}`], s)
-        if (pc.length > 1) sn.addModifier(new Accidental('#'), 0)
-        const color = i === idx ? '#e8590c' : marks[i] === 1 ? '#1f9d63' : marks[i] === 2 ? '#d6336c' : null
-        if (color) sn.setStyle({ fillStyle: color, strokeStyle: color })
-        t = n.start + v
+        const s = Math.max(n.start, from), e = Math.min(n.start + n.dur, to)
+        if (e <= s + EPS) return
+        fill(s - t, r => add(['b/4'], r + 'r'))
+        const color = i === idx ? '#e8590c' : marks[i] === 1 ? '#1f9d63' : marks[i] === 2 ? '#d6336c' : marks[i] === 3 ? '#c99700' : null
+        fill(e - s, d => {
+          const sn = add([`${PC[n.midi % 12]}/${Math.floor(n.midi / 12) - 1}`], d)
+          if (color) sn.setStyle({ fillStyle: color, strokeStyle: color })
+          pieces.push({ sn, i })
+        })
+        t = e
       })
-      rest(to - t)
-      Formatter.FormatAndDraw(ctx, stave, out, { auto_beam: true })
+      fill(to - t, r => add(['b/4'], r + 'r'))
+      const voice = new Voice({ num_beats: bar, beat_value: 4 }).setMode(Voice.Mode.SOFT).addTickables(out)
+      Accidental.applyAccidentals([voice], sig) // one accidental per bar, none for notes in the key signature
+      const beams = Beam.generateBeams(out)
+      new Formatter().joinVoices([voice]).formatToStave([voice], stave)
+      voice.draw(ctx, stave)
+      for (const bm of beams) bm.setContext(ctx).draw()
     }
-  }, [notes, idx, marks, bar])
+    const tie = (first_note: StaveNote | null, last_note: StaveNote | null) =>
+      new StaveTie({ first_note, last_note, first_indices: [0], last_indices: [0] }).setContext(ctx).draw()
+    pieces.forEach((p, k) => {
+      const nx = pieces[k + 1], n = notes[p.i]
+      if (nx?.i === p.i) tie(p.sn, nx.sn)
+      else if (!nx && n.start + n.dur > (first + BARS) * bar + EPS) tie(p.sn, null) // goes on in the next line
+      if (k === 0 && n.start < first * bar - EPS) tie(null, p.sn) // came from the previous line
+    })
+  }, [notes, idx, marks, bar, songKey])
   return <div className="staff" ref={ref} />
 }

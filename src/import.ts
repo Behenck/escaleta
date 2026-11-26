@@ -240,3 +240,35 @@ export const saveExtra = (id: string, extra: Extra) => idb('readwrite', s => s.p
 export const loadExtra = (id: string) => idb<Extra | Blob | undefined>('readonly', s => s.get(id))
   .then(x => (x instanceof Blob ? { audio: x } : x)) // songs saved before the raw transcription was kept hold just the recording
 export const dropExtra = (id: string) => idb('readwrite', s => s.delete(id))
+
+const dataUrl = (b: Blob) => new Promise<string>((ok, bad) => {
+  const r = new FileReader()
+  r.onload = () => ok(r.result as string)
+  r.onerror = () => bad(r.error)
+  r.readAsDataURL(b)
+})
+
+/** Everything the app keeps in this browser as one JSON file: progress, settings, imported songs and their recordings. */
+export async function backup(store: unknown): Promise<Blob> {
+  const extras: Record<string, { audio?: string; layers?: Layer[] }> = {}
+  for (const id of await idb<IDBValidKey[]>('readonly', s => s.getAllKeys())) {
+    const x = await loadExtra(String(id))
+    if (x) extras[String(id)] = { layers: x.layers, audio: x.audio && await dataUrl(x.audio) }
+  }
+  return new Blob([JSON.stringify({ app: 'escaleta', v: 1, store, extras })], { type: 'application/json' })
+}
+
+/** Put a backup back, replacing the recordings kept now. Returns the saved store, for the caller to load and check. */
+export async function restore(file: Blob): Promise<unknown> {
+  let data
+  try { data = JSON.parse(await file.text()) } catch { /* not JSON */ }
+  if (data?.app !== 'escaleta' || !data.store || typeof data.store !== 'object') throw new Error('Esse arquivo não é um backup da Escaleta.')
+  const extras: [string, Extra][] = []
+  for (const [id, x] of Object.entries<{ audio?: unknown; layers?: unknown }>(data.extras ?? {})) {
+    const audio = typeof x?.audio === 'string' && x.audio.startsWith('data:') ? await (await fetch(x.audio)).blob() : undefined
+    extras.push([id, { audio, layers: Array.isArray(x?.layers) ? x.layers as Layer[] : undefined }])
+  }
+  await idb('readwrite', s => s.clear()) // only after the whole file was read: a bad backup leaves everything as it was
+  for (const [id, x] of extras) await saveExtra(id, x)
+  return data.store
+}

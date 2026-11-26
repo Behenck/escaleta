@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { DETAILS, dropExtra, loadExtra, saveExtra } from './import.ts'
+import { backup, DETAILS, dropExtra, loadExtra, restore, saveExtra } from './import.ts'
 import type { Draft } from './import.ts'
 import { Editor, ImportDialog } from './Import.tsx'
 import { A4_MAX, A4_MIN, DEFAULT, GATE_MAX, LATENCY_MAX, octave, solfege } from './music.ts'
@@ -8,20 +8,22 @@ import type { Config, Song } from './music.ts'
 import { Play } from './Play.tsx'
 import { Setup } from './Setup.tsx'
 import { SONGS } from './songs.ts'
-import { FASTER, PASS, STEP_BPM, STEPS, TRAIL, WARMUPS } from './trail.ts'
+import { dayKey, FASTER, PASS, STEP_BPM, STEPS, streak, TRAIL, WARMUPS } from './trail.ts'
 import type { Step } from './trail.ts'
 
 // best: top score per song/drill id (a trail step is done at PASS%). bpm: current tempo of each speed drill.
-// mine: songs the user imported.
-type Store = { cfg: Config; best: Record<string, number>; bpm: Record<string, number>; mine: Song[] }
+// mine: songs the user imported. days: the days something was played to the end ('YYYY-MM-DD').
+type Store = { cfg: Config; best: Record<string, number>; bpm: Record<string, number>; mine: Song[]; days: string[] }
 const KIND = { drill: 'Treino', speed: 'Velocidade', song: 'Música' }
 const ICON = { drill: '♩', speed: '»', song: '♪' }
 const TABS = { trail: 'Trilha', warm: 'Aquecimento', songs: 'Músicas' }
 const WIGGLE = [0, 1, 1.6, 1, 0, -1, -1.6, -1] // horizontal offset of each trail node, a Duolingo-like winding path
 
-function load(): Store {
+/** Read the saved store, or a restored backup: anything malformed goes back to its default. */
+function load(raw = localStorage.getItem('escaleta')): Store {
   let s: Partial<Store> = {}
-  try { s = JSON.parse(localStorage.getItem('escaleta') ?? '{}') ?? {} } catch { /* corrupted: start fresh */ }
+  try { s = JSON.parse(raw ?? '{}') ?? {} } catch { /* corrupted: start fresh */ }
+  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, number> : {})
   const c = { ...DEFAULT, ...s.cfg }
   const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && v >= lo && v <= hi ? v : d)
   const cfg: Config = { // a saved value out of range goes back to its default
@@ -29,7 +31,9 @@ function load(): Store {
     keys: num(c.keys, 13, 49, DEFAULT.keys), first: num(c.first, 36, 72, DEFAULT.first),
     a4: num(c.a4, A4_MIN, A4_MAX, DEFAULT.a4), gate: num(c.gate, 0, GATE_MAX, DEFAULT.gate), latency: num(c.latency, 0, LATENCY_MAX, DEFAULT.latency),
   }
-  return { cfg, best: s.best ?? {}, bpm: s.bpm ?? {}, mine: Array.isArray(s.mine) ? s.mine : [] }
+  const mine = Array.isArray(s.mine) ? s.mine.filter(x => x && typeof x.id === 'string' && Array.isArray(x.notes) && x.notes.length) : []
+  const days = Array.isArray(s.days) ? s.days.filter(d => typeof d === 'string') : []
+  return { cfg, best: obj(s.best), bpm: obj(s.bpm), mine, days }
 }
 
 export function App() {
@@ -39,6 +43,7 @@ export function App() {
   const [del, setDel] = useState('') // id of the imported song waiting for delete confirmation
   const [intro, setIntro] = useState<Step | null>(null)
   const [tab, setTab] = useState<keyof typeof TABS>('trail')
+  const [note, setNote] = useState('') // outcome of a backup or restore
   const path = useRef<HTMLDivElement>(null)
   const [links, setLinks] = useState<{ d: string; on: boolean }[]>([])
   // the trail line is drawn from the real button positions, so it follows any layout (labels, wrap, phone width)
@@ -64,7 +69,7 @@ export function App() {
     return () => ro.disconnect()
   }, [tab, store.best])
   useEffect(() => localStorage.setItem('escaleta', JSON.stringify(store)), [store])
-  const { cfg, best, bpm, mine } = store
+  const { cfg, best, bpm, mine, days } = store
 
   if (view === 'setup') return <Setup cfg={cfg} onChange={cfg => setStore(s => ({ ...s, cfg }))} onExit={() => setView('home')} />
   if (view !== 'home' && 'draft' in view) {
@@ -77,10 +82,13 @@ export function App() {
   if (view !== 'home') {
     const { song, step } = view, id = song.id
     return <Play song={song} step={step} cfg={cfg} onExit={() => setView('home')}
-      onScore={pct => setStore(s => ({
+      onScore={(pct, counted) => setStore(s => ({
         ...s,
-        best: { ...s.best, [id]: Math.max(pct, s.best[id] ?? 0) },
-        bpm: step?.kind === 'speed' && pct >= FASTER ? { ...s.bpm, [id]: song.bpm + STEP_BPM } : s.bpm,
+        days: s.days.includes(dayKey()) ? s.days : [...s.days, dayKey()],
+        ...(counted && {
+          best: { ...s.best, [id]: Math.max(pct, s.best[id] ?? 0) },
+          bpm: step?.kind === 'speed' && pct >= FASTER ? { ...s.bpm, [id]: song.bpm + STEP_BPM } : s.bpm,
+        }),
       }))} />
   }
 
@@ -99,6 +107,28 @@ export function App() {
     setStore(s => ({ ...s, mine: s.mine.filter(x => x.id !== id) }))
     void dropExtra(id).catch(() => {})
   }
+  async function saveBackup() {
+    setNote('Preparando o backup…')
+    try {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(await backup(store))
+      a.download = `escaleta-${dayKey()}.json`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+      setNote('Backup salvo nos downloads.')
+    } catch { setNote('Não consegui gerar o backup.') }
+  }
+  async function loadBackup(file: File) {
+    if (!confirm('Restaurar este backup? O progresso e as músicas importadas deste navegador serão substituídos pelos do arquivo.')) return
+    setNote('Restaurando…')
+    try {
+      const saved = load(JSON.stringify(await restore(file)))
+      localStorage.setItem('escaleta', JSON.stringify(saved))
+      setStore(saved)
+      setNote('Backup restaurado.')
+    } catch (e) { setNote(e instanceof Error ? e.message : 'Não consegui restaurar esse arquivo.') }
+  }
+  const run = streak(days)
   const levelDots = (n: number) => <span className="level" aria-label={`Nível ${n} de 5`}>{[1, 2, 3, 4, 5].map(i => <i key={i} className={i <= n ? 'on' : ''} />)}</span>
 
   return (
@@ -107,6 +137,7 @@ export function App() {
         <div>
           <h1>Escaleta</h1>
           <p>Toque com o microfone ligado e veja cada nota acender.</p>
+          {days.length > 0 && <p className="streak">{run > 0 ? `🔥 ${run} ${run > 1 ? 'dias seguidos' : 'dia'}` : 'Toque hoje para começar uma sequência'} · {days.length} {days.length > 1 ? 'dias' : 'dia'} de prática</p>}
         </div>
         <button className="card inst" onClick={() => setView('setup')}>
           <span className="dot" style={{ background: cfg.color }} />
@@ -179,6 +210,15 @@ export function App() {
           ))}
         </div>
       )}
+
+      <footer className="backup">
+        <span>Tudo fica só neste navegador.</span>
+        <button className="link" onClick={() => void saveBackup()}>Exportar backup</button>
+        <label className="link">Restaurar backup
+          <input type="file" accept=".json,application/json" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadBackup(f) }} />
+        </label>
+        {note && <span role="status">{note}</span>}
+      </footer>
 
       {importing && <ImportDialog onClose={() => setImporting(false)} onDraft={draft => { setImporting(false); setView({ draft }) }} />}
       {intro && (

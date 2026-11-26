@@ -185,7 +185,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   const ro = new ResizeObserver(resize)
   ro.observe(canvas)
 
-  /** Draw one frame. `target` is the key to play next, `heard` the key the mic hears, `marks` per-note 1 hit / 2 missed. */
+  /** Draw one frame. `target` is the key to play next, `heard` the key the mic hears, `marks` per-note 1 hit / 2 missed / 3 released early. */
   function frame(beat: number, target: number | null, heard: number | null, marks?: Int8Array) {
     const t = performance.now() / 1000
     for (const k of keys) {
@@ -202,7 +202,7 @@ export function createScene(canvas: HTMLCanvasElement) {
         it.obj.visible = it.end > beat - 0.25 && it.start < beat + AHEAD
         if (!it.obj.visible || !it.mat) continue
         const m = marks?.[it.i], f = Math.min(1, (beat + AHEAD - it.start) / 2) // fade in at the far end
-        tmp.set(m === 1 ? GREEN : m === 2 ? RED : it.color!).multiplyScalar(f)
+        tmp.set(m === 1 ? GREEN : m === 2 ? RED : m === 3 ? AMBER : it.color!).multiplyScalar(f)
         it.mat.color.copy(tmp)
         it.mat.emissive.copy(tmp)
         it.mat.emissiveIntensity = 0.25

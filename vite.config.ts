@@ -1,3 +1,4 @@
+import basicSsl from '@vitejs/plugin-basic-ssl'
 import react from '@vitejs/plugin-react'
 import { execFile } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
@@ -84,5 +85,11 @@ const text = (res: ServerResponse, code: number, msg: string) => { res.statusCod
 /** Only this app's own page may start a download or a separation, not any other site open in the browser. */
 const foreign = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== 'same-origin'
 
-// 5173 (Vite's default) is taken by another local project
-export default defineConfig({ plugins: [react(), youtube(), vocals()], server: { port: 5180, strictPort: true, host: true } })
+// 5173 (Vite's default) is taken by another local project.
+// By default the app is only reachable from this computer. `pnpm dev:phone` (mode "phone") opens it to the local network
+// over HTTPS with a self-signed certificate, since browsers only allow the microphone on localhost or HTTPS.
+// ponytail: in that mode /api/yt and /api/vocals are open to anyone on the network who loads the page; fine on a home Wi-Fi.
+export default defineConfig(({ mode }) => {
+  const phone = mode === 'phone'
+  return { plugins: [react(), youtube(), vocals(), ...(phone ? [basicSsl()] : [])], server: { port: 5180, strictPort: true, host: phone } }
+})

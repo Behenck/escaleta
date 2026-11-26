@@ -25,10 +25,16 @@ export function detectPitch(buf: Float32Array, sampleRate: number, fMin = 100, f
 let ctx: AudioContext | undefined
 let analyser: AnalyserNode | undefined
 let last: number | null = null
+let peak = 0, dipped = true // onset detection: level of the note sounding now, and whether it fell away since
 const buf = new Float32Array(2048)
 
 export const audio = () => (ctx ??= new AudioContext())
 export const micOn = () => !!analyser
+
+/** Why the mic could not start, for the user. Browsers only allow it on localhost or HTTPS. */
+export const micError = () => (isSecureContext
+  ? 'Não consegui acessar o microfone. Libere a permissão no navegador e tente de novo.'
+  : 'O microfone só funciona em localhost ou HTTPS. Para tocar no celular, rode "pnpm dev:phone" e abra o endereço https://… que aparece no terminal.')
 
 export async function startMic() {
   if (analyser) return
@@ -44,21 +50,29 @@ export async function startMic() {
   c.createMediaStreamSource(stream).connect(hp()).connect(hp()).connect(analyser)
 }
 
-export type Heard = { rms: number; freq: number | null; midi: number | null; cents: number }
+export type Heard = { rms: number; freq: number | null; midi: number | null; cents: number; attack: boolean }
 
-/** Read what the mic hears right now. `midi` is only set once the same note is seen on two consecutive reads. */
+/**
+ * Read what the mic hears right now. `midi` is only set once the same note is seen on two consecutive reads.
+ * `attack`: the sound came back after a dip to under half its level, which is what tonguing ("tu") does to a held note.
+ * ponytail: fixed 0.5/0.7 thresholds; make them a calibration knob if tongued repeats are missed on some instrument.
+ */
 export function listen(cfg: Config): Heard {
-  if (!analyser) return { rms: 0, freq: null, midi: null, cents: 0 }
+  if (!analyser) return { rms: 0, freq: null, midi: null, cents: 0, attack: false }
   analyser.getFloatTimeDomainData(buf)
   let e = 0
   for (const x of buf) e += x * x
   const rms = Math.sqrt(e / buf.length)
+  let attack = false
+  if (rms <= cfg.gate || rms < peak * 0.5) dipped = true
+  else if (dipped && rms >= peak * 0.7) { attack = true; dipped = false }
+  peak = dipped ? peak * 0.95 : Math.max(rms, peak * 0.97) // follows the note down slowly, so a fade is not a dip
   const freq = rms > cfg.gate ? detectPitch(buf, audio().sampleRate) : null
   const exact = freq ? 69 + 12 * Math.log2(freq / cfg.a4) : null
   const m = exact === null ? null : Math.round(exact)
   const midi = m === last ? m : null
   last = m
-  return { rms, freq, midi, cents: exact === null || m === null ? 0 : (exact - m) * 100 }
+  return { rms, freq, midi, cents: exact === null || m === null ? 0 : (exact - m) * 100, attack }
 }
 
 /** Metronome tick: a burst of noise, which has no pitch, so the mic hearing it never counts as a note. */

@@ -59,7 +59,7 @@ const ROW = 18
 /** Piano roll to review a transcription: fix, add or delete notes, then save. */
 export function Editor({ draft, onSave, onCancel }: { draft: Draft; onSave: (song: Song, extra: Extra) => void; onCancel: () => void }) {
   const [title, setTitle] = useState(draft.title)
-  const [notes, setNotes] = useState(draft.notes)
+  const [notes, setNotesNow] = useState(draft.notes)
   const [sel, setSel] = useState<number | null>(null)
   const [layer, setLayer] = useState(0)
   const [detail, setDetail] = useState(draft.detail)
@@ -67,6 +67,17 @@ export function Editor({ draft, onSave, onCancel }: { draft: Draft; onSave: (son
   const [busy, setBusy] = useState('') // progress or error of a re-transcription
   const [working, setWorking] = useState(false)
   const [on, setOn] = useState(false) // preview playing
+  type Snap = { notes: Note[]; layer: number; detail: Detail | undefined }
+  const [past, setPast] = useState<Snap[]>([]) // undo history, newest last
+  /** Every change to the notes goes through here, so it can be undone. */
+  const setNotes = (next: Note[]) => { setPast(p => [...p.slice(-199), { notes, layer, detail }]); setNotesNow(next) }
+  function undo() {
+    const p = past[past.length - 1]
+    if (!p) return
+    setPast(past.slice(0, -1)); setNotesNow(p.notes); setLayer(p.layer); setDetail(p.detail); setSel(null)
+  }
+  const dirty = past.length > 0 || title !== draft.title
+  const cancel = () => { if (!dirty || confirm('Sair sem salvar? As alterações nesta música serão perdidas.')) onCancel() }
   const grid = draft.free ? 0.05 : 0.25 // nudge step
   const sec = 60 / draft.bpm // seconds per beat
 
@@ -119,17 +130,17 @@ export function Editor({ draft, onSave, onCancel }: { draft: Draft; onSave: (son
   const pitch = (d: number) => edit(n => ({ ...n, midi: Math.max(21, Math.min(108, n.midi + d)) }))
   const move = (d: number) => edit(n => ({ ...n, start: +Math.max(0, n.start + d).toFixed(3) }))
   const stretch = (d: number) => edit(n => ({ ...n, dur: +Math.max(grid, n.dur + d).toFixed(3) }))
-  const rebuild = (l: number, d: Detail) => { // back to the raw transcription at another difficulty; manual edits are lost
-    setLayer(l); setDetail(d); setSel(null)
+  const rebuild = (l: number, d: Detail) => { // back to the raw transcription at another difficulty; Desfazer brings the edits back
     setNotes(extract(layers!, l, d, draft.free))
+    setLayer(l); setDetail(d); setSel(null)
   }
   /** Songs saved without their raw transcription: build it again from the stored recording, which unlocks the difficulty levels. */
   async function retranscribe() {
     setWorking(true)
     try {
       const d = await fromAudio(draft.audio!, title, setBusy)
-      setLayers(d.layers); setDetail('solo'); setSel(null)
       setNotes(extract(d.layers!, 0, 'solo', true))
+      setLayers(d.layers); setDetail('solo'); setSel(null)
       setBusy('')
     } catch (e) { setBusy(e instanceof Error ? e.message : 'Não deu certo.') }
     setWorking(false)
@@ -138,7 +149,8 @@ export function Editor({ draft, onSave, onCancel }: { draft: Draft; onSave: (son
   function onKey(e: React.KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
     const k = e.key, big = e.shiftKey
-    if (k === ' ') preview()
+    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') undo()
+    else if (k === ' ') preview()
     else if (k === 'ArrowUp') pitch(big ? 12 : 1)
     else if (k === 'ArrowDown') pitch(big ? -12 : -1)
     else if (k === 'ArrowLeft') big ? stretch(-grid) : move(-grid)
@@ -166,7 +178,8 @@ export function Editor({ draft, onSave, onCancel }: { draft: Draft; onSave: (son
   return (
     <div className="editor" tabIndex={-1} onKeyDown={onKey}>
       <header className="bar">
-        <button onClick={onCancel}>← Cancelar</button>
+        <button onClick={cancel}>← Cancelar</button>
+        <button disabled={!past.length} onClick={undo} title="Ctrl+Z">Desfazer</button>
         <input className="title-in" aria-label="Título" value={title} onChange={e => setTitle(e.target.value)} />
         {layers && layers.length > 1 && (
           <label className="check">Faixa
@@ -174,12 +187,12 @@ export function Editor({ draft, onSave, onCancel }: { draft: Draft; onSave: (son
           </label>
         )}
         {!layers && draft.audio && (
-          <button disabled={working} onClick={retranscribe} title="Refaz as notas a partir da gravação guardada (leva alguns minutos): o que você corrigiu à mão se perde.">
+          <button disabled={working} onClick={retranscribe} title="Refaz as notas a partir da gravação guardada (leva alguns minutos). Desfazer traz de volta o que você corrigiu à mão.">
             {busy || 'Escolher dificuldade (refaz a transcrição)'}
           </button>
         )}
         {layers && (
-          <label className="check" title="Trocar a dificuldade refaz as notas a partir da transcrição: o que você corrigiu à mão se perde.">Dificuldade
+          <label className="check" title="Trocar a dificuldade refaz as notas a partir da transcrição. Desfazer traz de volta o que você corrigiu à mão.">Dificuldade
             <Seg value={detail ?? 'mid'} onChange={d => rebuild(layer, d)} options={DETAILS.map(([v, name]) => [v, name])} />
           </label>
         )}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { listen, micOn, startMic } from './audio.ts'
+import { audio, listen, micError, micOn, startMic, tone } from './audio.ts'
 import type { Heard } from './audio.ts'
 import { A4_MAX, A4_MIN, GATE_MAX, LATENCY_MAX, octave, solfege } from './music.ts'
 import type { Config } from './music.ts'
@@ -17,7 +17,7 @@ export function Setup({ cfg, onChange, onExit }: { cfg: Config; onChange: (c: Co
   const cur = useRef(cfg)
   cur.current = cfg
   const [mic, setMic] = useState(micOn())
-  const [heard, setHeard] = useState<Heard>({ rms: 0, freq: null, midi: null, cents: 0 })
+  const [heard, setHeard] = useState<Heard>({ rms: 0, freq: null, midi: null, cents: 0, attack: false })
   const [msg, setMsg] = useState('')
   const set = (p: Partial<Config>) => onChange({ ...cur.current, ...p })
 
@@ -45,7 +45,7 @@ export function Setup({ cfg, onChange, onExit }: { cfg: Config; onChange: (c: Co
     f()
   })
   async function enable() {
-    try { await startMic(); setMic(true); setMsg('') } catch { setMsg('Não consegui acessar o microfone. Libere a permissão no navegador.') }
+    try { await startMic(); setMic(true); setMsg('') } catch { setMsg(micError()) }
   }
   async function calSilence() {
     setMsg('Fique em silêncio…')
@@ -68,6 +68,36 @@ export function Setup({ cfg, onChange, onExit }: { cfg: Config; onChange: (c: Co
     if (a4 < A4_MIN || a4 > A4_MAX) return setMsg(`Medi ${a4} Hz, longe demais de um Lá (440 Hz). Confira se a tecla é mesmo o Lá e tente de novo.`)
     set({ a4 })
     setMsg(`Afinação ajustada: Lá = ${a4} Hz.`)
+  }
+  /**
+   * The computer plays a Lá a few times and times how long until the game hears it as a note. That is the speaker's
+   * and the mic's delay plus the pitch detection; the speaker's own share (as the browser reports it) is taken off,
+   * since while playing you follow the screen, not the speaker.
+   */
+  async function calLatency() {
+    setMsg('Medindo o atraso… deixe o som do computador ligado, sem fones, e fique em silêncio.')
+    const got: number[] = []
+    for (let k = 0; k < 5; k++) {
+      await sample(500) // silence between the test notes
+      const t0 = performance.now()
+      tone(69, 0.6, cur.current.a4)
+      const ms = await new Promise<number | null>(done => {
+        const f = () => {
+          const t = performance.now() - t0
+          if (listen(cur.current).midi === 69) done(t)
+          else if (t > 1000) done(null)
+          else requestAnimationFrame(f)
+        }
+        f()
+      })
+      if (ms !== null) got.push(ms)
+    }
+    if (got.length < 3) return setMsg('Não ouvi o som de teste. Aumente o volume do computador, tire os fones e tente de novo.')
+    got.sort((x, y) => x - y)
+    const out = (audio().outputLatency || audio().baseLatency || 0) * 1000
+    const latency = Math.max(0, Math.min(LATENCY_MAX, Math.round((got[got.length >> 1] - out) / 10) * 10))
+    set({ latency })
+    setMsg(`Atraso do microfone medido: ${latency} ms.`)
   }
 
   const last = cfg.first + cfg.keys - 1
@@ -107,6 +137,7 @@ export function Setup({ cfg, onChange, onExit }: { cfg: Config; onChange: (c: Co
             <div className="row">
               <button onClick={calSilence}>Calibrar ruído</button>
               <button onClick={calTuning}>Calibrar afinação</button>
+              <button onClick={calLatency} title="Toca um som pelo alto-falante e mede quanto o microfone demora para ouvir">Calibrar atraso</button>
             </div>
           </>}
           {msg && <p className="hint" role="status">{msg}</p>}

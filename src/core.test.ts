@@ -6,7 +6,7 @@ import type { Game, Opts } from './engine.ts'
 import { difficulty, extract, fromMidi, gate, guessKey, loadMidi, melody, mono, topVoice } from './import.ts'
 import { fit, DEFAULT } from './music.ts'
 import { SONGS } from './songs.ts'
-import { STEPS } from './trail.ts'
+import { STEPS, streak } from './trail.ts'
 
 const reed = (f: number, sr = 48000) => Float32Array.from({ length: 2048 }, (_, i) =>
   [1, 0.6, 0.4, 0.2].reduce((s, amp, h) => s + amp * Math.sin(2 * Math.PI * f * (h + 1) * i / sr), 0) * 0.2)
@@ -21,8 +21,9 @@ test('detectPitch finds the fundamental of a harmonic-rich tone', () => {
 
 const notes = SONGS.find(s => s.id === 'ode')!.notes
 const end = 32
-const opts = (o: Partial<Opts> = {}): Opts => ({ mode: 'tempo', restart: false, loop: false, a: 0, b: end, bps: 2, latency: 0, ...o })
-const perfect = (g: Game) => notes.find(n => g.beat >= n.start && g.beat < n.start + n.dur)?.midi ?? null
+const opts = (o: Partial<Opts> = {}): Opts => ({ mode: 'tempo', restart: false, loop: false, hold: true, a: 0, b: end, bps: 2, latency: 0, ...o })
+// releases just before each note ends, which is how a repeated note is played again
+const perfect = (g: Game) => notes.find(n => g.beat >= n.start && g.beat < n.start + n.dur - 0.05)?.midi ?? null
 function run(o: Opts, hear: (g: Game) => number | null, sec = 60) {
   const g = newGame(notes, o.a), evs: string[] = []
   for (let t = 0; t < sec && !g.done; t += 1 / 60) { const e = step(g, notes, o, 1 / 60, hear(g)); if (e) evs.push(e) }
@@ -45,6 +46,30 @@ test('wait mode: the song holds until the right note is played', () => {
   for (let i = 0; i < 600; i++) step(g, notes, o, 1 / 60, null)
   assert.equal(g.beat, notes[0].start)
   assert.equal(run(o, perfect).sum.pct, 100)
+})
+
+test('a repeated note needs a new attack; holding the key through it does not play it', () => {
+  const rep = [{ midi: 60, start: 0, dur: 1 }, { midi: 60, start: 1, dur: 1 }], o = opts({ b: 2 })
+  const play = (attackAt1: boolean) => {
+    const g = newGame(rep, 0)
+    for (let i = 0; i < 300 && !g.done; i++) step(g, rep, o, 1 / 60, g.beat >= -0.1 ? 60 : null, attackAt1 && Math.abs(g.beat - 1) < 0.02)
+    return summarize(rep, g.stats, 4)
+  }
+  assert.deepEqual([play(false).ok, play(false).err], [1, 1])
+  assert.equal(play(true).pct, 100)
+})
+
+test('a long note released before it ends counts as an error; a short one may be released', () => {
+  const long = [{ midi: 60, start: 0, dur: 4 }], o = opts({ b: 4 })
+  const play = (o: Opts, until: number) => {
+    const g = newGame(long, 0)
+    for (let i = 0; i < 600 && !g.done; i++) step(g, long, o, 1 / 60, g.beat >= 0 && g.beat < until ? 60 : null)
+    return summarize(long, g.stats, 4)
+  }
+  assert.deepEqual([play(o, 1).short, play(o, 1).pct], [1, 0])
+  assert.equal(play(o, 3.9).pct, 100)
+  assert.equal(play({ ...o, hold: false }, 1).pct, 100)
+  assert.equal(play({ ...o, bps: 16 }, 1).pct, 100) // 4 beats at 960 bpm last a quarter second: too short to check
 })
 
 test('restart on error goes back to the start of the section, which loops', () => {
@@ -131,4 +156,13 @@ test('import difficulty: solo holds syllables sung on one pitch as a single note
   const layers = [{ name: 'x', raw: syllables }]
   assert.equal(extract(layers, 0, 'mid', true).length, 16)
   assert.deepEqual(extract(layers, 0, 'solo', true).map(n => n.midi), [64, 65, 67, 65, 64, 62]) // E E F G G F E D with the repeats held
+})
+
+test('streak counts days in a row up to today, or up to yesterday while today is not played yet', () => {
+  const day = (d: number) => new Date(2026, 0, d).toLocaleDateString('sv')
+  const days = [day(1), day(3), day(4), day(5)]
+  assert.equal(streak(days, new Date(2026, 0, 5, 20)), 3)
+  assert.equal(streak(days, new Date(2026, 0, 6, 9)), 3)
+  assert.equal(streak(days, new Date(2026, 0, 7)), 0)
+  assert.equal(streak([day(31), new Date(2026, 1, 1).toLocaleDateString('sv')], new Date(2026, 1, 1)), 2) // across a month
 })
