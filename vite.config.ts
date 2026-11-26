@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Server as NetServer, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -81,6 +82,28 @@ const vocals = (): Plugin => ({
   },
 })
 
+/**
+ * A plain http:// request on the HTTPS port gets a redirect to https:// instead of a dropped connection (Safari then says
+ * "a conexão de rede foi perdida"). The first byte tells them apart: 22 starts a TLS handshake.
+ */
+const httpToHttps = (): Plugin => ({
+  name: 'http-to-https',
+  configureServer(server) {
+    const srv = server.httpServer as unknown as NetServer | null
+    if (!srv) return
+    const tls = srv.listeners('connection') as ((s: Socket) => void)[]
+    srv.removeAllListeners('connection')
+    srv.on('connection', (socket: Socket) => socket.once('data', (buf: Buffer) => {
+      socket.pause()
+      socket.unshift(buf)
+      if (buf[0] === 22) return tls.forEach(h => h.call(srv, socket))
+      const [, path = '/'] = /^[A-Z]+ (\S+)/.exec(buf.toString('latin1')) ?? []
+      const host = /\r\nhost: *([^\r\n]+)/i.exec(buf.toString('latin1'))?.[1] ?? 'localhost:5180'
+      socket.end(`HTTP/1.1 301 Moved Permanently\r\nLocation: https://${host}${path}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+    }))
+  },
+})
+
 const text = (res: ServerResponse, code: number, msg: string) => { res.statusCode = code; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end(msg) }
 /** Only this app's own page may start a download or a separation, not any other site open in the browser. */
 const foreign = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== 'same-origin'
@@ -89,4 +112,4 @@ const foreign = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== 'sam
 // Open to the local network so it can be used on a phone, over HTTPS (self-signed certificate): browsers only allow
 // the microphone on localhost or HTTPS.
 // ponytail: /api/yt and /api/vocals are open to anyone on the network who loads the page; fine on a home Wi-Fi.
-export default defineConfig({ plugins: [react(), youtube(), vocals(), basicSsl()], server: { port: 5180, strictPort: true, host: true } })
+export default defineConfig({ plugins: [react(), youtube(), vocals(), basicSsl(), httpToHttps()], server: { port: 5180, strictPort: true, host: true } })
