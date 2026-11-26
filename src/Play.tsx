@@ -60,7 +60,7 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
     if (demo) return setRound(r => r + 1)
     const s = summarize(notes, g.stats, bar)
     if (!s.ok && !s.err) return
-    const full = g.done && whole, counted = full && (!strict || (mode === 'tempo' && speed === 1))
+    const full = g.done && whole, counted = full && (!strict || (mode === 'tempo' && speed >= 1))
     onScore(s.pct, counted)
     setSum({ ...s, restarts: g.restarts, full, counted })
   }
@@ -179,7 +179,7 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
           </label>
         )}
         <label className="speed">Velocidade
-          <input type="range" min={0.5} max={1} step={0.05} value={speed} onChange={e => setSpeed(+e.target.value)} />
+          <input type="range" min={0.5} max={1.5} step={0.05} value={speed} onChange={e => setSpeed(+e.target.value)} />
           <b>{Math.round(speed * 100)}%</b>
         </label>
         </div>
@@ -260,7 +260,7 @@ function Result({ sum, song, step, mode, speed, onAgain, onTrain, onExit }: { su
   const status = !step ? '' // free play: nothing to unlock
     : passed ? `Passo concluído. O próximo já está liberado na trilha.${step.kind === 'speed' && sum.pct >= FASTER ? ` Na próxima, este treino sobe para ${song.bpm + STEP_BPM} bpm.` : ''}`
     : !sum.full ? 'Para valer na trilha, toque do início ao fim, sem selecionar trecho.'
-    : !sum.counted ? 'Para valer na trilha, este treino precisa ser no modo No tempo, a 100% da velocidade.'
+    : !sum.counted ? 'Para valer na trilha, este treino precisa ser no modo No tempo, a 100% da velocidade ou mais.'
     : `Meta do passo: ${PASS}% de acerto. Você fez ${sum.pct}%.`
 
   return (
