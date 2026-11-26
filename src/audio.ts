@@ -34,7 +34,7 @@ export const micOn = () => !!analyser
 /** Why the mic could not start, for the user. Browsers only allow it on localhost or HTTPS. */
 export const micError = () => (isSecureContext
   ? 'Não consegui acessar o microfone. Libere a permissão no navegador e tente de novo.'
-  : 'O microfone só funciona em localhost ou HTTPS. Para tocar no celular, rode "pnpm dev:phone" e abra o endereço https://… que aparece no terminal.')
+  : 'O microfone só funciona em localhost ou HTTPS. Abra o endereço https://… que aparece no terminal do "pnpm dev".')
 
 export async function startMic() {
   if (analyser) return

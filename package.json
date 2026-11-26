@@ -4,7 +4,6 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:phone": "vite --mode phone",
     "build": "tsc && vite build",
     "test": "node --test \"src/*.test.ts\""
   },

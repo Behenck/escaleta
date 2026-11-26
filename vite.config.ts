@@ -86,10 +86,7 @@ const text = (res: ServerResponse, code: number, msg: string) => { res.statusCod
 const foreign = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== 'same-origin'
 
 // 5173 (Vite's default) is taken by another local project.
-// By default the app is only reachable from this computer. `pnpm dev:phone` (mode "phone") opens it to the local network
-// over HTTPS with a self-signed certificate, since browsers only allow the microphone on localhost or HTTPS.
-// ponytail: in that mode /api/yt and /api/vocals are open to anyone on the network who loads the page; fine on a home Wi-Fi.
-export default defineConfig(({ mode }) => {
-  const phone = mode === 'phone'
-  return { plugins: [react(), youtube(), vocals(), ...(phone ? [basicSsl()] : [])], server: { port: 5180, strictPort: true, host: phone } }
-})
+// Open to the local network so it can be used on a phone, over HTTPS (self-signed certificate): browsers only allow
+// the microphone on localhost or HTTPS.
+// ponytail: /api/yt and /api/vocals are open to anyone on the network who loads the page; fine on a home Wi-Fi.
+export default defineConfig({ plugins: [react(), youtube(), vocals(), basicSsl()], server: { port: 5180, strictPort: true, host: true } })
