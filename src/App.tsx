@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { backup, DETAILS, dropExtra, loadExtra, restore, saveExtra } from './import.ts'
+import { backup, DETAILS, dropExtra, loadExtra, newId, restore, saveExtra } from './import.ts'
 import type { Draft } from './import.ts'
 import { Editor, ImportDialog } from './Import.tsx'
 import { A4_MAX, A4_MIN, DEFAULT, GATE_MAX, LATENCY_MAX, octave, solfege } from './music.ts'
@@ -73,15 +73,16 @@ export function App() {
 
   if (view === 'setup') return <Setup cfg={cfg} onChange={cfg => setStore(s => ({ ...s, cfg }))} onExit={() => setView('home')} />
   if (view !== 'home' && 'draft' in view) {
-    return <Editor draft={view.draft} onCancel={() => setView('home')} onSave={(song, extra) => {
+    return <Editor draft={view.draft} cfg={cfg} onCancel={() => setView('home')} onSave={(song, extra) => {
       void saveExtra(song.id, extra).catch(() => { /* without it the song still plays, with synth tones */ })
       setStore(s => ({ ...s, mine: [song, ...s.mine.filter(x => x.id !== song.id)] }))
-      setView('home')
     }} />
   }
   if (view !== 'home') {
     const { song, step } = view, id = song.id
+    const after = step && STEPS[STEPS.indexOf(step) + 1]
     return <Play song={song} step={step} cfg={cfg} onExit={() => setView('home')}
+      onNext={after && (() => { setView('home'); setIntro(after) })}
       onScore={(pct, counted) => setStore(s => ({
         ...s,
         days: s.days.includes(dayKey()) ? s.days : [...s.days, dayKey()],
@@ -101,7 +102,9 @@ export function App() {
   const last = cfg.first + cfg.keys - 1
   const edit = async (s: Song) => {
     const extra = await loadExtra(s.id).catch(() => undefined)
-    setView({ draft: { id: s.id, title: s.title, bpm: s.bpm, bar: s.bar, notes: s.notes, free: s.free, detail: s.detail, ...extra } })
+    // a built-in song is never changed (the trail uses it): editing one saves a copy
+    const own = mine.includes(s)
+    setView({ draft: { id: own ? s.id : newId(), title: own ? s.title : `${s.title} (minha versão)`, by: s.by, bpm: s.bpm, bar: s.bar, notes: s.notes, free: s.free, detail: s.detail, ...extra } })
   }
   const remove = (id: string) => {
     setStore(s => ({ ...s, mine: s.mine.filter(x => x.id !== id) }))
@@ -184,30 +187,29 @@ export function App() {
             <b>+ Importar música</b>
             <small>Áudio, vídeo, MIDI ou link do YouTube</small>
           </button>
-          {mine.map(s => (
-            <div key={s.id} className="card song mine">
-              <button className="open" onClick={() => setView({ song: s })}>
-                {levelDots(s.level)}
-                <b>{s.title}</b>
-                <small>{s.by} · {DETAILS.find(d => d[0] === s.detail)?.[1] ?? 'Editada'} · {s.notes.length} notas</small>
-                {best[s.id] != null && <span className="best">{best[s.id]}%</span>}
-              </button>
-              <div className="row">
-                <button className="link" onClick={() => void edit(s)}>editar</button>
-                {del === s.id
-                  ? <button className="link bad" onClick={() => remove(s.id)}>confirmar exclusão</button>
-                  : <button className="link" onClick={() => setDel(s.id)}>excluir</button>}
+          <button className="card song add" onClick={() => setView({ draft: { id: newId(), title: 'Minha música', by: 'Criada por você', bpm: 90, bar: 4, notes: [] } })}>
+            <b>+ Criar música</b>
+            <small>Coloque as notas à mão</small>
+          </button>
+          {[...mine, ...SONGS].map(s => {
+            const own = mine.includes(s)
+            return (
+              <div key={s.id} className="card song mine">
+                <button className="open" onClick={() => setView({ song: s })}>
+                  {levelDots(s.level)}
+                  <b>{s.title}</b>
+                  <small>{s.by} · {own ? `${DETAILS.find(d => d[0] === s.detail)?.[1] ?? 'Editada'} · ${s.notes.length} notas` : `${s.bpm} bpm`}</small>
+                  {best[s.id] != null && <span className="best">{best[s.id]}%</span>}
+                </button>
+                <div className="row">
+                  <button className="link" onClick={() => void edit(s)}>editar</button>
+                  {own && (del === s.id
+                    ? <button className="link bad" onClick={() => remove(s.id)}>confirmar exclusão</button>
+                    : <button className="link" onClick={() => setDel(s.id)}>excluir</button>)}
+                </div>
               </div>
-            </div>
-          ))}
-          {SONGS.map(s => (
-            <button key={s.id} className="card song" onClick={() => setView({ song: s })}>
-              {levelDots(s.level)}
-              <b>{s.title}</b>
-              <small>{s.by} · {s.bpm} bpm</small>
-              {best[s.id] != null && <span className="best">{best[s.id]}%</span>}
-            </button>
-          ))}
+            )
+          })}
         </div>
       )}
 

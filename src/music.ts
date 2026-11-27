@@ -41,6 +41,15 @@ export function parse(melody: string): Note[] {
   return notes
 }
 
+/** Take the time between `at` and `at + len` out of the song: what comes after moves back, notes across the cut get shorter. */
+export function cut(notes: Note[], at: number, len = 1): Note[] {
+  const back = (t: number) => (t < at ? t : Math.max(at, t - len))
+  return notes.flatMap(n => {
+    const start = +back(n.start).toFixed(3), dur = +(back(n.start + n.dur) - start).toFixed(3)
+    return dur > 0 ? [{ ...n, start, dur }] : []
+  })
+}
+
 /** Shift the song by octaves so it fits the instrument's range. */
 export function fit(notes: Note[], cfg: Config): Note[] {
   const lo = Math.min(...notes.map(n => n.midi)), hi = Math.max(...notes.map(n => n.midi))

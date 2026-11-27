@@ -5,7 +5,7 @@ import type { Detail, Note, Song } from './music.ts'
 export type Raw = Note & { amp: number } // amp 0..1: how confident/loud the transcriber heard it
 export type Layer = { name: string; raw: Raw[] }
 /** A song being imported or edited. `layers` is the raw transcription (or the MIDI tracks) the notes were extracted from. */
-export type Draft = Pick<Song, 'id' | 'title' | 'bpm' | 'bar' | 'notes' | 'free' | 'detail'> & Extra
+export type Draft = Pick<Song, 'id' | 'title' | 'bpm' | 'bar' | 'notes' | 'free' | 'detail'> & Extra & { by?: string }
 /** What is kept beside an imported song: the recording and the raw transcription, so its difficulty can be changed later. */
 export type Extra = { audio?: Blob; layers?: Layer[] }
 
@@ -125,7 +125,7 @@ export function guessKey(notes: Note[]): number {
   return [...Array(12).keys()].reduce((best, k) => (cover(k) > cover(best) ? k : best), 0)
 }
 
-const newId = () => 'my-' + Date.now().toString(36)
+export const newId = () => 'my-' + Date.now().toString(36)
 
 /** Decode anything the browser can read (mp3, mp4/m4a, webm, wav, ogg) into what Basic Pitch wants: 22050 Hz mono. */
 async function decode(file: Blob): Promise<AudioBuffer> {

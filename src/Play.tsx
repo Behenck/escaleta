@@ -24,7 +24,7 @@ export function Seg<T extends string | number>({ value, options, onChange }: { v
 }
 
 /** onScore: called at the end of every scored session; `counted` when it may count on the trail. */
-export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: Step; cfg: Config; onExit: () => void; onScore: (pct: number, counted: boolean) => void }) {
+export function Play({ song, step, cfg, onExit, onNext, onScore }: { song: Song; step?: Step; cfg: Config; onExit: () => void; onNext?: () => void; onScore: (pct: number, counted: boolean) => void }) {
   const strict = step?.kind === 'speed' // speed drills only count in tempo mode at full speed
   const notes = useMemo(() => fit(song.notes, cfg), [song, cfg])
   const bar = song.bar
@@ -218,7 +218,7 @@ export function Play({ song, step, cfg, onExit, onScore }: { song: Song; step?: 
       </footer>
 
       {sum && (
-        <Result sum={sum} song={song} step={step} mode={mode} speed={speed} onAgain={again} onExit={onExit}
+        <Result sum={sum} song={song} step={step} mode={mode} speed={speed} onAgain={again} onExit={onExit} onNext={onNext}
           onTrain={() => {
             const wb = sum.bars[0]
             setAB([wb * bar, Math.min(total, (wb + 2) * bar)])
@@ -247,7 +247,7 @@ function Timeline({ notes, total, bar, a, b, head, onChange }: { notes: Note[]; 
   )
 }
 
-function Result({ sum, song, step, mode, speed, onAgain, onTrain, onExit }: { sum: Summary; song: Song; step?: Step; mode: Mode; speed: number; onAgain: () => void; onTrain: () => void; onExit: () => void }) {
+function Result({ sum, song, step, mode, speed, onAgain, onTrain, onExit, onNext }: { sum: Summary; song: Song; step?: Step; mode: Mode; speed: number; onAgain: () => void; onTrain: () => void; onExit: () => void; onNext?: () => void }) {
   const tips: string[] = []
   if (sum.pct < 60) tips.push(mode === 'tempo' ? 'Volte para o modo Esperar ou baixe a velocidade para 60–70% até as notas saírem sem pensar.' : 'Vá sem pressa: olhe a tecla acesa antes de soprar.')
   if (sum.bars.length) tips.push(`Os erros se concentram ${sum.bars.length > 1 ? 'nos compassos' : 'no compasso'} ${sum.bars.map(x => x + 1).sort((x, y) => x - y).join(', ')}. Treine esse trecho em loop.`)
@@ -278,8 +278,9 @@ function Result({ sum, song, step, mode, speed, onAgain, onTrain, onExit }: { su
         <h3>O que melhorar</h3>
         <ul>{tips.map(t => <li key={t}>{t}</li>)}</ul>
         <div className="row">
-          {sum.bars.length > 0 && <button className="primary" onClick={onTrain}>Treinar o trecho difícil</button>}
-          <button className={sum.bars.length ? '' : 'primary'} onClick={onAgain}>Tocar de novo</button>
+          {passed && onNext && <button className="primary" onClick={onNext}>Próxima lição</button>}
+          {sum.bars.length > 0 && <button className={passed && onNext ? '' : 'primary'} onClick={onTrain}>Treinar o trecho difícil</button>}
+          <button className={sum.bars.length || (passed && onNext) ? '' : 'primary'} onClick={onAgain}>Tocar de novo</button>
           <button onClick={onExit}>{step ? 'Trilha' : 'Início'}</button>
         </div>
       </div>

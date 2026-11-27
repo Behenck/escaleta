@@ -115,7 +115,7 @@ footer.bar { border-top: 1px solid var(--line); }
 .timeline input::-moz-range-thumb { pointer-events: auto; width: 10px; height: 44px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
 
 /* summary */
-.overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(5, 7, 12, .72); backdrop-filter: blur(6px); overflow: auto; }
+.overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgba(5, 7, 12, .72); backdrop-filter: blur(6px); overflow: auto; }
 .modal { width: min(560px, 100%); padding: 28px; display: grid; gap: 18px; background: #131826; }
 .ring { --p: 0; justify-self: center; width: 150px; aspect-ratio: 1; border-radius: 50%; display: grid; place-content: center; text-align: center; background: radial-gradient(#131826 62%, transparent 63%), conic-gradient(var(--ok) calc(var(--p) * 1%), rgba(255, 255, 255, .1) 0); }
 .ring b { font-size: 36px; line-height: 1; }
@@ -158,14 +158,27 @@ footer.bar { border-top: 1px solid var(--line); }
 .status.bad { background: rgba(255, 93, 108, .12); color: var(--text); }
 .editor { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr auto; outline: 0; }
 .title-in { flex: 1; min-width: 160px; margin-right: auto; background: rgba(0, 0, 0, .3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-weight: 700; }
-.roll { display: flex; overflow: auto; min-height: 0; align-items: flex-start; background: rgba(0, 0, 0, .25); }
-.keys { position: sticky; left: 0; z-index: 2; flex: none; width: 46px; background: #10141f; border-right: 1px solid var(--line); }
-.keys span { display: block; height: 18px; padding-right: 6px; font-size: 11px; line-height: 18px; text-align: right; color: var(--muted); }
-.keys .black { background: rgba(0, 0, 0, .35); }
-.sheet { position: relative; flex: none; cursor: crosshair; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 70px); }
-.sheet .lane { position: absolute; left: 0; right: 0; height: 18px; background: rgba(0, 0, 0, .28); pointer-events: none; }
-.sheet .note { position: absolute; height: 17px; padding: 0; border: 0; border-radius: 4px; cursor: pointer; }
+.roll { user-select: none; display: flex; overflow: auto; min-height: 0; align-items: flex-start; background: rgba(0, 0, 0, .25); }
+.keys { position: sticky; left: 0; z-index: 3; flex: none; width: 58px; white-space: nowrap; background: #10141f; border-right: 1px solid var(--line); }
+.keys span { display: block; height: 18px; padding-right: 6px; border-bottom: 1px solid #8b93a7; font-size: 11px; font-weight: 700; line-height: 17px; text-align: right; background: #eef0f5; color: #10141f; }
+.keys .black { margin-right: 10px; padding-right: 3px; border-radius: 0 4px 4px 0; background: #000; color: #fff; }
+.sheet { position: relative; flex: none; cursor: crosshair; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .12) 0 1px, transparent 1px 70px), repeating-linear-gradient(rgba(255, 255, 255, .12) 0 1px, transparent 1px 18px), #2b3348; }
+.sheet .lane { position: absolute; left: 0; right: 0; height: 18px; background: #0c101b; pointer-events: none; }
+.sheet .note { position: absolute; height: 17px; padding: 0; border: 0; border-radius: 4px; cursor: grab; touch-action: none; }
+.sheet .note:active { cursor: grabbing; }
+.sheet .note i { position: absolute; top: 0; bottom: 0; right: 0; width: 10px; max-width: 40%; border-radius: 0 4px 4px 0; background: rgba(0, 0, 0, .35); cursor: ew-resize; }
 .sheet .note.on { outline: 2px solid #fff; outline-offset: 1px; z-index: 1; }
+.track { flex: none; }
+.sheet .box { position: absolute; pointer-events: none; z-index: 2; border: 1px solid var(--accent); background: rgba(255, 184, 77, .15); }
+.ruler, .keys .corner { position: sticky; top: 0; display: block; height: 18px; background: #1b2234; }
+.ruler { z-index: 2; cursor: ew-resize; touch-action: none; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .35) 0 1px, transparent 1px 70px), #1b2234; }
+.keys .corner { z-index: 1; }
+.ruler button { position: absolute; top: 1px; width: 22px; height: 16px; margin-left: -11px; padding: 0; border: 0; border-radius: 4px; background: rgba(255, 255, 255, .12); font-size: 14px; line-height: 14px; }
+.ruler button:hover { background: var(--bad); color: #fff; }
+.ruler i { z-index: 1; position: absolute; top: 3px; margin-left: -7px; border: 7px solid transparent; border-top: 12px solid var(--accent); border-bottom: 0; }
+.sheet .tl-head { z-index: 1; cursor: ew-resize; touch-action: none; }
+.sheet .tl-head::after { content: ''; position: absolute; inset: 0 -5px; }
+.num-in { width: 72px; }
 .picked { min-width: 5ch; font-size: 18px; color: var(--accent); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 

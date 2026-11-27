@@ -4,7 +4,7 @@ import { detectPitch } from './audio.ts'
 import { LEAD, newGame, step, summarize } from './engine.ts'
 import type { Game, Opts } from './engine.ts'
 import { difficulty, extract, fromMidi, gate, guessKey, loadMidi, melody, mono, topVoice } from './import.ts'
-import { fit, DEFAULT } from './music.ts'
+import { cut, fit, DEFAULT, parse } from './music.ts'
 import { SONGS } from './songs.ts'
 import { STEPS, streak } from './trail.ts'
 
@@ -165,4 +165,10 @@ test('streak counts days in a row up to today, or up to yesterday while today is
   assert.equal(streak(days, new Date(2026, 0, 6, 9)), 3)
   assert.equal(streak(days, new Date(2026, 0, 7)), 0)
   assert.equal(streak([day(31), new Date(2026, 1, 1).toLocaleDateString('sv')], new Date(2026, 1, 1)), 2) // across a month
+})
+
+test('cut removes a column: later notes move back, notes across it get shorter', () => {
+  const notes = parse('C4:1.5 D4:.5 E4 F4:2') // C 0–1.5, D 1.5–2, E 2–3, F 3–5
+  assert.deepEqual(cut(notes, 1).map(n => [n.midi, n.start, n.dur]), [[60, 0, 1], [64, 1, 1], [65, 2, 2]])
+  assert.deepEqual(cut(notes, 4).map(n => [n.start, n.dur]), [[0, 1.5], [1.5, 0.5], [2, 1], [3, 1]])
 })
